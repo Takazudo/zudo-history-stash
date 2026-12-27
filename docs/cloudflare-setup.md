@@ -43,8 +43,8 @@ post-deploy production smoke URLs; they are not PR-preview prerequisites.
 ## Deploy-workflow gating audit
 
 `PRODUCTION_DEPLOY_DISABLED` is a repository variable, set with `gh variable set`, not a secret.
-Because the production deploy workflows run from the default branch (`main`), it protects nothing
-until `scripts/deploy-gate.sh` is merged to `main`. The
+Production deployments follow matching pushes to `main` even after `develop` becomes the default.
+Manual documentation production dispatch also requires `main`. The
 [disposable-account verification runbook](disposable-account-verification.md) uses this variable
 during throwaway-account verification.
 
@@ -110,7 +110,7 @@ do not assume a fixed price, unlimited aliases, universal plan behavior, or imme
 
 ## Pull-request previews
 
-Once the repository configuration above exists, a same-repository PR `N` targeting `main` or
+Once the repository configuration above exists, a same-repository PR `N` targeting `develop`, `main` or
 `base/**` receives the following isolated resources. Operators do not precreate them.
 
 | Resource             | Exact identity                                                               |
@@ -173,6 +173,8 @@ evidence boundary.
 
 ### Teardown, retry, and reaper
 
+Close teardown checks out helpers at the PR base SHA. Manual teardown falls back to `main`.
+Both scheduled and manual reaping use helpers from `main`, independent of the default branch.
 Closing an eligible PR automatically runs one authoritative, verified sequence:
 
 ```text

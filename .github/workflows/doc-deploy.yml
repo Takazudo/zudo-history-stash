@@ -26,6 +26,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'
     name: Build, validate, and deploy documentation
     runs-on: ubuntu-latest
     timeout-minutes: 30

@@ -10,7 +10,9 @@ autoInstallPeers: true
 engineStrict: true
 strictPeerDependencies: false
 preferFrozenLockfile: true
-minimumReleaseAge: 0
+minimumReleaseAge: 1440
+minimumReleaseAgeExclude:
+  - "@takazudo/*"
 confirmModulesPurge: false
 linkWorkspacePackages: true
 

@@ -11,7 +11,7 @@ aliases and comments managed by the Docs workflow.
 
 ## Eligibility and isolation
 
-The deploy workflow handles same-repository pull requests targeting `main` or `base/**` on
+The deploy workflow handles same-repository pull requests targeting `develop`, `main` or `base/**` on
 `opened`, `synchronize`, or `reopened`. It evaluates the fork boundary before secret-bearing work;
 forks and repositories without the required Cloudflare configuration deliberately skip green.
 There is no `pull_request_target` path. Eligible work checks out the exact PR head SHA with
@@ -61,8 +61,10 @@ contract, or live tests.
 
 ## Teardown and reaping
 
+Production stays on `main`. Close teardown uses helpers at the PR base SHA. Manual teardown falls back to `main`. Scheduled and manual reaping always use helpers from `main`.
+
 Deploy and close workflows serialize on the same `preview-N` concurrency key. Manual teardown
-accepts a PR number but checks out trusted base/default-branch helpers and verifies that exact PR is
+accepts a PR number but verifies that exact PR is
 closed before mutation, then rechecks after acquiring the lock.
 
 Deletion and absence verification run in this order:

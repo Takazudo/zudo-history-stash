@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   id-token: write
 
 concurrency:
@@ -77,6 +78,7 @@ jobs:
       - name: Safeguards
         id: safeguards
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.context.outputs.version }}
         run: |
           set -euo pipefail
@@ -118,46 +120,10 @@ jobs:
             exit 1
           fi
 
-          check_publication() {
-            local package_name="$1"
-            local output_name="$2"
-            local output
-            local status
-
-            set +e
-            output="$(npm view "${package_name}@${VERSION}" version 2>&1)"
-            status=$?
-            set -e
-
-            if [[ "$status" -eq 0 ]]; then
-              output="${output//$'\r'/}"
-              if [[ "$output" != "$VERSION" ]]; then
-                echo "::error::npm returned version '$output' for ${package_name}@${VERSION}"
-                exit 1
-              fi
-              echo "::notice::${package_name}@${VERSION} is already published; skipping its publish step."
-              echo "${output_name}_already_published=true" >> "$GITHUB_OUTPUT"
-              return 0
-            fi
-
-            if grep -Eq '^npm (ERR!|error) code E404([[:space:]]|$)' <<<"$output"; then
-              return 0
-            fi
-
-            echo "::error::Unable to query ${package_name}@${VERSION}: $output"
-            exit 1
-          }
-
-          printf '%s\n' \
-            'core_already_published=false' \
-            'client_already_published=false' \
-            'ui_already_published=false' >> "$GITHUB_OUTPUT"
-          check_publication '@takazudo/zudo-history-stash-core' core
-          check_publication '@takazudo/zudo-history-stash' client
-          check_publication '@takazudo/zudo-history-stash-ui' ui
+          node scripts/release/publication.mjs
 
       - name: Publish core
-        if: github.event_name == 'workflow_dispatch' || steps.safeguards.outputs.core_already_published != 'true'
+        if: github.event_name == 'workflow_dispatch' || steps.safeguards.outputs.core_already_published == 'false'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           RELEASE_EVENT_IS_PUSH: ${{ github.event_name == 'push' }}
@@ -172,7 +138,7 @@ jobs:
           pnpm --filter @takazudo/zudo-history-stash-core publish --access public --provenance --no-git-checks --tag latest "${dry_run[@]}"
 
       - name: Verify core publication
-        if: github.event_name == 'push' && steps.safeguards.outputs.core_already_published != 'true'
+        if: github.event_name == 'push' && steps.safeguards.outputs.core_already_published == 'false'
         env:
           VERSION: ${{ steps.context.outputs.version }}
           PACKAGE_NAME: "@takazudo/zudo-history-stash-core"
@@ -204,7 +170,7 @@ jobs:
           exit 1
 
       - name: Publish client
-        if: github.event_name == 'workflow_dispatch' || steps.safeguards.outputs.client_already_published != 'true'
+        if: github.event_name == 'workflow_dispatch' || steps.safeguards.outputs.client_already_published == 'false'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           RELEASE_EVENT_IS_PUSH: ${{ github.event_name == 'push' }}
@@ -219,7 +185,7 @@ jobs:
           pnpm --filter @takazudo/zudo-history-stash publish --access public --provenance --no-git-checks --tag latest "${dry_run[@]}"
 
       - name: Verify client publication
-        if: github.event_name == 'push' && steps.safeguards.outputs.client_already_published != 'true'
+        if: github.event_name == 'push' && steps.safeguards.outputs.client_already_published == 'false'
         env:
           VERSION: ${{ steps.context.outputs.version }}
           PACKAGE_NAME: "@takazudo/zudo-history-stash"
@@ -251,7 +217,7 @@ jobs:
           exit 1
 
       - name: Publish UI
-        if: github.event_name == 'workflow_dispatch' || steps.safeguards.outputs.ui_already_published != 'true'
+        if: github.event_name == 'workflow_dispatch' || steps.safeguards.outputs.ui_already_published == 'false'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           RELEASE_EVENT_IS_PUSH: ${{ github.event_name == 'push' }}
@@ -266,7 +232,7 @@ jobs:
           pnpm --filter @takazudo/zudo-history-stash-ui publish --access public --provenance --no-git-checks --tag latest "${dry_run[@]}"
 
       - name: Verify UI publication
-        if: github.event_name == 'push' && steps.safeguards.outputs.ui_already_published != 'true'
+        if: github.event_name == 'push' && steps.safeguards.outputs.ui_already_published == 'false'
         env:
           VERSION: ${{ steps.context.outputs.version }}
           PACKAGE_NAME: "@takazudo/zudo-history-stash-ui"

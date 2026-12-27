@@ -9,6 +9,8 @@ The Viewer Worker serves the built single-page application and proxies only the 
 Protect the Viewer as a trusted operator surface, while retaining the Stash API's independent
 bearer-token and scope enforcement.
 
+Even when `develop` is the default branch, production deployment runs only for matching path changes pushed to `main`.
+
 ## Build assets and configure routing
 
 Build the libraries and Viewer assets before deploying `workers/viewer/wrangler.toml`. Its `ASSETS`

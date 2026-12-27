@@ -30,7 +30,9 @@ guards and are recorded separately when required.
 
 ## Prepare and publish releases
 
-Use the repository `/l-make-release` command to prepare a plain SemVer release and its required
+After cutover, target `develop` for development and sync. Release PRs merge a frozen development revision into `main`. Verify each publication separately. Use `l-release-recover` before any retry.
+
+Use the repository `/l-release` command to prepare a plain SemVer release and its required
 release notes. The release must synchronize all package versions, exported version constants,
 generated OpenAPI version, and other checked release artifacts before creating an exact `vX.Y.Z`
 tag.
@@ -40,8 +42,9 @@ for each dependency version to become visible. A manual `workflow_dispatch` runs
 in dry-run mode and never publishes. Do not replace the workflow with arbitrary local publish
 commands.
 
-If a tagged run fails transiently after publishing one package, rerun that same immutable tag. The
-workflow safely skips exact versions already present and continues in dependency order. Published
+Retry a transient failure once on the immutable tag only with authorization. Verify signed provenance
+and latest for each completed package. Require skipped publish and verification steps for each
+absent version. Stop on missing evidence. Published
 npm versions are immutable: when code or workflow logic must change, fix forward on the main line
 and cut a new patch release instead of overwriting or repairing the old version.
 
