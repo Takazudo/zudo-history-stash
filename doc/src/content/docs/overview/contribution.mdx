@@ -30,7 +30,9 @@ guards and are recorded separately when required.
 
 ## Prepare and publish releases
 
-Use the repository `/l-make-release` command to prepare a plain SemVer release and its required
+After cutover, target `develop` for development and sync. Release PRs merge a frozen development revision into `main`. Verify each publication separately. Use `l-release-recover` before any retry.
+
+Use the repository `/l-release` command to prepare a plain SemVer release and its required
 release notes. The release must synchronize all package versions, exported version constants,
 generated OpenAPI version, and other checked release artifacts before creating an exact `vX.Y.Z`
 tag.

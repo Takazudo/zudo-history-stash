@@ -1,10 +1,10 @@
 # Contributing
 
-Project-scope skills live under `.claude/skills/`.
+Project-scope skills live under `.agents/skills/`.
 
 ## Branches and merges
 
-`main` is the parent branch. Integration branches use `base/**`; regular feature branches target the appropriate base branch. Use regular merges, never force-push a shared branch, and do not rewrite history that another contributor may have pulled.
+Target `develop` for development and sync once created. Until cutover target `main`. Release PRs go to `main`. Integration branches use `base/**`; regular feature branches target the appropriate base branch. Use regular merges, never force-push a shared branch, and do not rewrite history that another contributor may have pulled.
 
 ## Pull requests
 
@@ -24,7 +24,7 @@ Before handoff, run `pnpm b4push` when the dependency stage supports it. CI also
 
 ## Releasing
 
-Run `/l-make-release` to prepare a release. Pushing the resulting `vX.Y.Z` tag triggers the
+Run `/l-release` to prepare a release. Pushing the resulting `vX.Y.Z` tag triggers the
 publishing workflow, which publishes core, client, and UI in that order using the `latest` dist-tag
 only; each dependent package waits for the preceding version to become visible. `next` is never
 used. The bump also regenerates `docs/openapi.json`, whose `info.version` must be committed
@@ -46,7 +46,7 @@ the root `.mdx-formatter-ignore` file passed via `--ignore-path`; the `.mdx-form
 paths. An assertion in `doc/scripts/integration.test.mjs` keeps `.mdx-formatter-ignore` and the
 `.mdx-formatter.json` `exclude` array in sync.
 
-To re-run a partial release after a transient failure, re-run the workflow for the same tag push.
+Use `l-release-recover` to verify provenance and submission state before any same-tag retry.
 Its exact-version safeguards recognize packages that are already published and skip them, so the
 remaining package or packages can finish in core → client → UI order. A rerun uses the immutable
 tagged commit; if a code or workflow fix is required, fix forward on `main` and cut a new patch

@@ -39,11 +39,8 @@ const config = zudoDoc({
     outputFile,
     packageName,
   })),
-  claudeResources: {
-    claudeDir: "../.claude",
-    projectRoot: ".",
-    scanRoot: "..",
-  },
+  // Repository instructions and skills are private to the checkout.
+  claudeResources: false,
   defaultLocaleOnlyPrefixes: [...DEFAULT_LOCALE_ONLY_PREFIXES],
   footer: {
     links: [],
@@ -74,12 +71,6 @@ const config = zudoDoc({
       label: "Versions",
       path: "/docs/reference/versions",
       categoryMatch: "reference",
-    },
-    {
-      label: "Claude",
-      path: "/docs/claude",
-      categoryMatch: "claude",
-      versioned: false,
     },
   ],
   headerRightItems: [

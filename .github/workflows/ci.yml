@@ -4,10 +4,12 @@ on:
   pull_request:
     branches:
       - main
+      - develop
       - "base/**"
   push:
     branches:
       - main
+      - develop
       - "base/**"
 
 permissions:
@@ -74,6 +76,16 @@ jobs:
           pnpm --filter @takazudo/zudo-history-stash-core lint:pkg
           pnpm --filter @takazudo/zudo-history-stash lint:pkg
           pnpm --filter @takazudo/zudo-history-stash-ui lint:pkg
+
+      - name: Agent workflow contracts
+        run: |
+          node scripts/agent-workflows/check.mjs
+          node --test scripts/agent-workflows/contract.test.mjs
+          pnpm release:test
+
+      - name: Validate release artifacts for every main PR
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        run: pnpm release:gate
 
   e2e:
     name: Playwright e2e

@@ -12,3 +12,5 @@ src/content/docs-ja/getting-started/index.mdx :: Adds the required Japanese temp
 src/content/docs-ja/getting-started/installation.mdx :: Adds the required Japanese temporary product placeholder and frontmatter.
 src/content/docs-ja/getting-started/introduction.mdx :: Adds the required Japanese temporary product placeholder and frontmatter.
 zfb.config.ts :: Applies repository URLs, navigation, version binding, Cloudflare adapter, and #161 link plugin.
+CLAUDE.md :: Import the local AGENTS.md authoring guide.
+scripts/setup-doc-skill.sh :: Point generated instructions at AGENTS.md.

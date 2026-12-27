@@ -59,7 +59,7 @@ const GITHUB_CONTEXT_ALLOWLIST = {
     ],
     implicit: [],
   },
-  deploy: { explicit: [], implicit: [] },
+  deploy: { explicit: [], implicit: ["github.ref"] },
   preview: {
     explicit: [
       "${{ github.event.pull_request.number }}",
@@ -496,11 +496,11 @@ function assertChecks(source, pins) {
   assertGithubContextAllowlist(source, "checks");
   assertExactEvents(source, {
     pull_request: {
-      branches: ["main", "base/**"],
+      branches: ["main", "develop", "base/**"],
       paths: expectedPaths("doc-checks"),
       types: ["opened", "synchronize", "reopened"],
     },
-    push: { branches: ["main"], paths: expectedPaths("doc-checks") },
+    push: { branches: ["main", "develop"], paths: expectedPaths("doc-checks") },
   });
   assert.deepEqual(directMap(source, "concurrency", 0), {
     group: "${{ github.workflow }}-${{ github.ref }}",
@@ -540,6 +540,7 @@ function assertDeploy(source, pins) {
   });
   const jobs = jobBlocks(source);
   assert.deepEqual(Object.keys(jobs), ["deploy"]);
+  assert.equal(optionalDirectScalar(jobs.deploy, "if", 4), "github.ref == 'refs/heads/main'");
   assert.equal(optionalDirectScalar(jobs.deploy, "outputs", 4), undefined);
   const steps = assertCommonBuildJob(jobs.deploy, pins);
   assert.deepEqual(
@@ -595,7 +596,7 @@ function assertPreview(source, pins, helper) {
   assertGithubContextAllowlist(source, "preview");
   assertExactEvents(source, {
     pull_request: {
-      branches: ["main", "base/**"],
+      branches: ["main", "develop", "base/**"],
       paths: expectedPaths("doc-preview"),
       types: ["opened", "synchronize", "reopened"],
     },

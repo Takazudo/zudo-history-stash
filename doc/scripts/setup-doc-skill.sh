@@ -413,7 +413,7 @@ The user has new information and wants to add or update documentation in this re
    the topic. Read them to understand what is already covered.
 3. **Decide create vs update**: If an existing article covers the topic, update
    it. Otherwise, create a new \`.mdx\` file in the appropriate subdirectory.
-4. **Write the content**: Follow the doc-authoring rules in this project's CLAUDE.md (\`$MAIN_PROJECT_DIR/CLAUDE.md\`):
+4. **Write the content**: Follow the doc-authoring rules in this project's AGENTS.md (\`$MAIN_PROJECT_DIR/AGENTS.md\`):
    - Required frontmatter: \`title\` (string). Always set \`sidebar_position\`.
      Optional: \`description\`, \`sidebar_label\`, \`tags\`, etc.
    - Do NOT use \`# h1\` in content — the frontmatter \`title\` renders as h1.
@@ -489,6 +489,10 @@ link_tracked_skills() {
     # hand-written skill and exported globally, compounding both bugs.
     [ "$name" = "$SKILL_NAME" ] && continue
     [ "$name" = "$LEGACY_DEFAULT_SKILL_NAME" ] && continue
+    # Repository workflow entries depend on this checkout and stay local.
+    case "$name" in
+      l-release|l-release-audit|l-release-recover|l-make-release|l-zudo-bump|l-deps-bump) continue ;;
+    esac
 
     # A candidate qualifies only if it contains SKILL.md -- iterating every
     # directory does not prove it is a skill.

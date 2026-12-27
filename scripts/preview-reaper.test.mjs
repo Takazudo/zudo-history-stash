@@ -803,9 +803,8 @@ describe("workflow contracts", () => {
     assert.equal((teardown.match(/persist-credentials: false/gu) ?? []).length, 2);
     assert.equal(
       (
-        teardown.match(
-          /ref: \$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.event\.repository\.default_branch \}\}/gu,
-        ) ?? []
+        teardown.match(/ref: \$\{\{ github\.event\.pull_request\.base\.sha \|\| 'main' \}\}/gu) ??
+        []
       ).length,
       2,
     );
@@ -839,10 +838,7 @@ describe("workflow contracts", () => {
     );
     assert.equal(reaper.includes("preview-comment.mjs"), false);
     assert.equal((reaper.match(/persist-credentials: false/gu) ?? []).length, 3);
-    assert.equal(
-      (reaper.match(/ref: \$\{\{ github\.event\.repository\.default_branch \}\}/gu) ?? []).length,
-      3,
-    );
+    assert.equal((reaper.match(/ref: main/gu) ?? []).length, 3);
     const inventory = reaper.indexOf("- name: Inventory every preview resource class");
     const matrixRecheck = reaper.indexOf(
       "- name: Recheck pull request after acquiring the preview lock",

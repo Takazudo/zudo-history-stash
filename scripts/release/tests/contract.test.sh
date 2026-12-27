@@ -44,7 +44,7 @@ for helper in release_changelog_source_paths_for_version release_atomic_commit_p
   rm -f -- "$invalid_output"
 done
 
-skill="$repo_root/.claude/skills/l-make-release/SKILL.md"
+skill="$repo_root/.agents/skills/l-release/SKILL.md"
 for path in "${expected_paths[@]}"; do
   grep -Fq "${path/$fixture_version/\$VERSION}" "$skill"
 done

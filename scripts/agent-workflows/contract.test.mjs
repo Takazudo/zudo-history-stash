@@ -1,0 +1,343 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { join, dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { check, names } from "./check.mjs";
+import { resolve, choose } from "./resolve-bumps.mjs";
+import { composite, report } from "./composite.mjs";
+import { acquire, freeze, authorize, next, packages, required } from "./release.mjs";
+const read = (p) => fs.readFileSync(p, "utf8");
+function fixture(t) {
+  const root = fs.mkdtempSync(join(tmpdir(), "contracts-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  function put(path, value) {
+    const dest = join(root, path);
+    fs.mkdirSync(dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, typeof value === "string" ? value : JSON.stringify(value));
+  }
+  function snapshot() {
+    return fs
+      .readdirSync(root, { recursive: true })
+      .sort()
+      .map((path) => [
+        path,
+        fs.lstatSync(join(root, path)).isFile() ? read(join(root, path)) : null,
+      ]);
+  }
+  return { root, put, snapshot };
+}
+test("clean ordinary guides and entries, no discovery dependency", (t) => {
+  check(process.cwd());
+  const { root, put, snapshot } = fixture(t);
+  for (const scope of ["", "doc/"])
+    for (const file of ["AGENTS.md", "CLAUDE.md"]) put(scope + file, read(scope + file));
+  for (const name of names) {
+    const file = ".agents/skills/" + name + "/SKILL.md";
+    put(file, read(file));
+  }
+  assert.throws(() => check(root));
+  check(root, true);
+  const initial = snapshot();
+  check(root, true);
+  check(root);
+  assert.deepEqual(snapshot(), initial);
+  for (const [path, body] of initial) {
+    if (!path.endsWith("SKILL.md") || path.startsWith(".agents")) continue;
+    const name = path.split("/")[2];
+    assert(body.includes("$ARGUMENTS") && body.includes("unchanged"));
+    const dest = join(root, dirname(path), body.match(/Read (\S+)/)[1]);
+    assert.equal(
+      dest,
+      join(root, ".agents/skills", name === "l-make-release" ? "l-release" : name, "SKILL.md"),
+    );
+  }
+  for (const [path, value] of [
+    ["CLAUDE.md", read("AGENTS.md")],
+    ["doc/AGENTS.md", "@CLAUDE.md"],
+    [".grok/skills/l-release/SKILL.md", "stale"],
+    [".agents/skills/l-release/SKILL.md", "---\nname: l-release\n'name': other\n---\n"],
+  ]) {
+    put(path, value);
+    assert.throws(() => check(root));
+    put(path, read(path));
+  }
+  const dir = join(root, ".agents/skills/l-release");
+  fs.renameSync(dir, root + "/saved");
+  assert.throws(() => check(root, true));
+  fs.symlinkSync(root + "/saved", dir);
+  assert.throws(() => check(root, true));
+  fs.unlinkSync(dir);
+  fs.renameSync(root + "/saved", dir);
+  const link = join(root, ".claude/skills/l-release/SKILL.md");
+  fs.unlinkSync(link);
+  fs.symlinkSync(dir + "/SKILL.md", link);
+  assert.throws(() => check(root, true));
+  fs.unlinkSync(link);
+  check(root, true);
+  put(".codex/skills/other/SKILL.md", "---\n'name': 'l-release'\n---");
+  assert.throws(() => check(root));
+});
+const pkg = "@takazudo/a";
+const meta = {
+  "dist-tags": { latest: "1.2.0", next: "1.1.0-next.9" },
+  versions: { "1.2.0": {}, "1.1.0-next.9": {}, "1.1.0-next.10": {} },
+};
+test("semver lanes, stale tags and graduation", () => {
+  assert.deepEqual(choose("1.1.0-next.9", meta), {
+    version: "1.1.0-next.10",
+    stale: true,
+    graduation: true,
+  });
+  assert.equal(choose("1.3.0", meta).version, "1.3.0");
+  for (const bad of [
+    null,
+    [],
+    { ...meta, versions: { "1.2.0": null } },
+    { ...meta, "dist-tags": { latest: "1.1.0-next.9" } },
+  ])
+    assert.throws(() => choose("1.0.0", bad));
+});
+test("reviewed changes only, no partial writes", async (t) => {
+  const { root, put, snapshot } = fixture(t);
+  put("pnpm-lock.yaml", "");
+  put("doc/package-lock.json", "{}");
+  put("ZUDO_DEPS_PINS.md", "source");
+  put("package.json", {
+    dependencies: {
+      [pkg]: "^1.0.0",
+      "@takazudo/b": "workspace:*",
+      "@takazudo/c": "npm:other@1",
+      "@takazudo/d": "catalog:",
+      "@takazudo/e": "latest",
+    },
+    peerDependencies: { [pkg]: "^1" },
+  });
+  put("doc/package.json", { devDependencies: { [pkg]: "~1.0.0", "@takazudo/z": "1.0.0" } });
+  put("fixtures/package.json", "invalid");
+  put("other/.git", "");
+  put("other/package.json", "bad");
+  put("templates/package.json", "bad");
+  fs.symlinkSync(root, root + "/loop");
+  const before = snapshot();
+  const plan = await resolve(root, [pkg, "--apply", "--dry-run", "--json"], () => meta);
+  assert.equal(plan.roots.length, 2);
+  assert.deepEqual(plan.changes.map((x) => x.next).sort(), ["^1.2.0", "~1.2.0"]);
+  assert(plan.review.some((x) => x.kind === "peer"));
+  assert(plan.review.some((x) => x.kind === "catalog"));
+  await assert.rejects(
+    resolve(root, ["--apply"], (name) => {
+      if (name !== pkg) throw Error("registry");
+      return meta;
+    }),
+    /registry/,
+  );
+  await assert.rejects(
+    resolve(root, ["--apply"], () => meta),
+    /review/,
+  );
+  assert.deepEqual(snapshot(), before);
+  await resolve(root, [pkg, "--apply", "--review=" + plan.fingerprint], () => meta);
+  assert.equal(JSON.parse(read(root + "/package.json")).dependencies[pkg], "^1.2.0");
+  for (const bad of [[], null, { [pkg]: 1 }, { [pkg]: "" }]) {
+    put("doc/package.json", { dependencies: bad });
+    await assert.rejects(resolve(root, [], () => meta));
+  }
+});
+function audit(n) {
+  return {
+    status: n,
+    stdout: JSON.stringify({
+      metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: n, critical: 0 } },
+      advisories: n
+        ? { 1: { id: 1, severity: "high", module_name: "dep", vulnerable_versions: "<1" } }
+        : {},
+    }),
+  };
+}
+test("one composite resolution, native reports, no dry-run writes", async (t) => {
+  const { root, put, snapshot } = fixture(t);
+  put("pnpm-lock.yaml", "");
+  put("package.json", { dependencies: { [pkg]: "1.0.0" } });
+  put("doc/package.json", { dependencies: { [pkg]: "1.1.0" } });
+  let calls = 0;
+  const before = snapshot();
+  const result = await composite(
+    root,
+    ["--dry-run"],
+    (manager, args) => {
+      assert.equal(manager, "pnpm");
+      assert.deepEqual(args.slice(1), args[0] === "audit" ? ["--json"] : ["--json", "--recursive"]);
+      if (args[0] === "audit") return audit(1);
+      assert.equal(args[0], "outdated");
+      return { status: 0, stdout: "{}" };
+    },
+    () => {
+      calls++;
+      return meta;
+    },
+  );
+  assert.equal(calls, 1);
+  assert.equal(result.before[0].audit.metadata.vulnerabilities.high, 1);
+  assert.equal(
+    (await composite(root, ["--after"], () => audit(0))).after[0].audit.metadata.vulnerabilities
+      .high,
+    0,
+  );
+  assert.deepEqual(snapshot(), before);
+  for (const value of [
+    { status: 1, stdout: '{"error":"auth"}' },
+    audit("1"),
+    audit(-1),
+    { ...audit(0), status: 1 },
+    { ...audit(1), stdout: audit(1).stdout.replace('"dep"', "null") },
+  ])
+    assert.throws(() => report(value));
+});
+const hash = (x) => x.repeat(40);
+test("one create-only claim under contention", async (t) => {
+  const { root } = fixture(t);
+  const adapter = {
+    active: async () => null,
+    create: async (repo, ref, m) => fs.writeFileSync(join(root, "claim"), m, { flag: "wx" }),
+    read: async () => read(join(root, "claim")),
+  };
+  const both = await Promise.all([acquire(adapter, hash("a")), acquire(adapter, hash("a"))]);
+  assert.equal(both.filter((x) => x.owner).length, 1);
+  assert.equal(both.filter((x) => x.resume).length, 1);
+});
+test("frozen release approval and ordered idempotent recovery", () => {
+  const c = freeze({
+    repo: "Takazudo/zudo-history-stash",
+    base: "main",
+    source: "release/latest",
+    main: hash("a"),
+    develop: hash("b"),
+    head: hash("c"),
+    tree: hash("d"),
+    targets: [...packages],
+    version: "1.0.0",
+    channel: "latest",
+    additional: ["Build and check documentation"],
+  });
+  const approval = freeze({ candidate: c, authorized: true });
+  const evidence = freeze({
+    candidate: structuredClone(c),
+    checks: Object.fromEntries([...required, ...c.additional].map((n) => [n, "success"])),
+  });
+  const live = { main: c.main, head: c.head, tree: c.tree };
+  for (const source of ["feature", "sync"])
+    assert.deepEqual(authorize({ ...c, source, base: "develop" }), []);
+  for (const key of ["main", "head", "tree"])
+    assert.throws(() => authorize(c, approval, evidence, { ...live, [key]: hash("e") }));
+  for (const mutation of [
+    { head: hash("e") },
+    { targets: ["core"] },
+    { develop: hash("e") },
+    { channel: "next" },
+  ])
+    assert.throws(() => authorize(freeze({ ...c, ...mutation }), approval, evidence, live));
+  assert.throws(() =>
+    authorize(
+      c,
+      approval,
+      freeze({ ...evidence, checks: { ...evidence.checks, [required[0]]: "skipped" } }),
+      live,
+    ),
+  );
+  const round = authorize(c, approval, evidence, live);
+  assert.deepEqual(round.candidate.targets, packages);
+  assert.throws(() => {
+    round.candidate.head = hash("e");
+  });
+  const bot = freeze({ ...c, head: hash("e") });
+  const current = { ...live, head: bot.head };
+  const approved = freeze({ ...approval, candidate: bot });
+  assert.throws(() => authorize(bot, approved, evidence, current));
+  assert.equal(
+    authorize(bot, approved, freeze({ ...evidence, candidate: bot }), current).candidate.head,
+    bot.head,
+  );
+  const accepted = { sha: hash("f"), parents: [c.main, c.head], tree: c.tree, tag: "v1.0.0" };
+  const rows = Object.fromEntries(
+    packages.map((name) => [
+      name,
+      {
+        package: name,
+        state: "absent",
+        sha: accepted.sha,
+        version: c.version,
+        neverSubmitted: true,
+      },
+    ]),
+  );
+  const writes = [];
+  function step() {
+    const name = next(round, accepted, rows, false, false);
+    writes.push(name);
+    Object.assign(rows[name], { state: "verified", provenance: true, latest: c.version });
+  }
+  step();
+  rows.client.state = "unknown";
+  assert.throws(step);
+  rows.client.state = "absent";
+  rows.client.neverSubmitted = false;
+  assert.throws(step);
+  rows.client.neverSubmitted = true;
+  step();
+  step();
+  assert.deepEqual(writes, packages);
+  assert.equal(next(round, accepted, rows, false, false), "metadata");
+  assert.equal(next(round, accepted, rows, true, false), "sync");
+  rows.ui.provenance = false;
+  assert.throws(step);
+});
+test("actual routing, stable jobs, age and packaging boundaries", () => {
+  const yaml = (name) => read(".github/workflows/" + name + ".yml");
+  for (const name of [
+    "ci",
+    "actionlint",
+    "security",
+    "doc-checks",
+    "doc-preview",
+    "preview",
+    "preview-teardown",
+  ]) {
+    assert.match(
+      yaml(name),
+      /pull_request:\n    branches:\n      - main\n      - develop\n      - "base\/\*\*"/,
+    );
+  }
+  for (const name of ["deploy-stash", "deploy-viewer", "doc-deploy"])
+    assert.match(yaml(name), /push:\n    branches:\n      - main\n    paths:/);
+  for (const name of required)
+    assert((yaml("ci") + yaml("security")).includes("    name: " + name + "\n"));
+  assert.doesNotMatch(yaml("ci"), /labels|skip ci/i);
+  assert(
+    yaml("ci").includes(
+      "if: github.event_name == 'pull_request' && github.base_ref == 'main'\n        run: pnpm release:gate",
+    ),
+  );
+  assert.match(yaml("release"), /push:\n    tags:\n      - "v\*"/);
+  assert.doesNotMatch(yaml("release"), /branches:|pull_request:/);
+  assert.doesNotMatch(yaml("preview-reaper") + yaml("preview-teardown"), /default_branch/);
+  const policy = read("pnpm-workspace.yaml");
+  assert.match(
+    policy,
+    /minimumReleaseAge: 1440\nminimumReleaseAgeExclude:\n  - "@takazudo\/\*"\nconfirmModulesPurge:/,
+  );
+  const allowed = (name, hours) =>
+    hours * 60 >= Number(policy.match(/minimumReleaseAge: (\d+)/)[1]) ||
+    name.startsWith(policy.match(/- "(@takazudo\/)\*"/)[1]);
+  assert(
+    allowed("@takazudo/new", 1) &&
+      allowed("normal", 25) &&
+      !allowed("@other/new", 1) &&
+      !allowed("create-demo", 1),
+  );
+  assert.match(read("doc/zfb.config.ts"), /claudeResources: false/);
+  for (const name of packages) {
+    const files = JSON.parse(read("packages/" + name + "/package.json")).files;
+    assert(files.length && !files.some((f) => /AGENTS|CLAUDE|skills|agent-workflows/.test(f)));
+  }
+});
