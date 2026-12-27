@@ -32,12 +32,7 @@ function fixture(t) {
 test("clean ordinary guides and entries, no discovery dependency", (t) => {
   check(process.cwd());
   const { root, put, snapshot } = fixture(t);
-  for (const scope of ["", "doc/"])
-    for (const file of ["AGENTS.md", "CLAUDE.md"]) put(scope + file, read(scope + file));
-  for (const name of names) {
-    const file = ".agents/skills/" + name + "/SKILL.md";
-    put(file, read(file));
-  }
+  populateGuidesAndSkills(put);
   assert.throws(() => check(root));
   check(root, true);
   const initial = snapshot();
@@ -551,4 +546,56 @@ test("actual workflow shell refuses a retry after submission on registry 404", (
     read(env.GITHUB_OUTPUT).trim().split("\n"),
     packages.map((p) => p + "_already_published=false"),
   );
+});
+
+function populateGuidesAndSkills(put) {
+  for (const scope of ["", "doc/"])
+    for (const file of ["AGENTS.md", "CLAUDE.md"]) put(scope + file, read(scope + file));
+  for (const name of names) {
+    const file = ".agents/skills/" + name + "/SKILL.md";
+    put(file, read(file));
+  }
+}
+
+test("recursive skill registration rejects grouped copies and linked paths without touching unrelated entries", (t) => {
+  const { root, put, snapshot } = fixture(t);
+  populateGuidesAndSkills(put);
+  check(root, true);
+  const copied = ".agents/skills/group/l-release/SKILL.md";
+  put(copied, read(".agents/skills/l-release/SKILL.md"));
+  assert.throws(() => check(root), /duplicate/);
+  fs.unlinkSync(join(root, copied));
+  const other = "doc/.grok/skills/group/tools/helper/SKILL.md";
+  for (const declaration of [
+    "name: l-release",
+    "'name': 'l-release'",
+    '"name": "l-release"',
+    "name: helper\n'name': l-release",
+    "name: helper\n? name\n: l-release",
+  ]) {
+    put(other, "---\n" + declaration + "\n---\n");
+    assert.throws(() => check(root, true));
+  }
+  put(other, '---\n"name": "helper"\ndescription: >-\n  A useful helper\n---\n');
+  put("doc/.grok/skills/group/README.md", "unrelated");
+  const wisdom = "doc/.claude/skills/zudo-history-stash-wisdom";
+  put(
+    wisdom + "/SKILL.md",
+    "---\nname: zudo-history-stash-wisdom\nmetadata:\n  topic: documentation\n---\n",
+  );
+  fs.symlinkSync(join(root, "doc/src/content/docs"), join(root, wisdom, "docs"));
+  const before = snapshot();
+  check(root, true);
+  assert.deepEqual(snapshot(), before);
+  const nested = join(root, dirname(other));
+  for (const [target, link] of [
+    [nested, "loop"],
+    [join(root, ".agents/skills/l-release"), "alias"],
+    [join(root, copied), "dangling"],
+  ]) {
+    fs.symlinkSync(target, join(nested, link));
+    assert.throws(() => check(root), /unsafe path/);
+    fs.unlinkSync(join(nested, link));
+  }
+  check(root);
 });

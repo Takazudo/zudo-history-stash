@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { join, dirname } from "node:path";
+import { join, dirname, basename, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 
@@ -20,6 +20,52 @@ function inspect(path, directory) {
     );
   return stat;
 }
+// Group directories may contain registrations at any depth, even under another skill.
+function* registrations(dir, root) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const target = join(dir, entry.name);
+    // The documentation setup script creates these resource links, never registrations.
+    if (
+      entry.isSymbolicLink() &&
+      [".claude", ".codex"].some(
+        (client) => dir === join(root, "doc", client, "skills", "zudo-history-stash-wisdom"),
+      ) &&
+      ["docs", "docs-ja"].includes(entry.name) &&
+      resolve(dir, fs.readlinkSync(target)) === resolve(root, "doc/src/content", entry.name)
+    )
+      continue;
+    assert(!entry.isSymbolicLink(), "unsafe path " + target);
+    if (entry.name === "SKILL.md") {
+      inspect(target, false);
+      yield target;
+    } else if (entry.isDirectory()) {
+      yield* registrations(target, root);
+    }
+  }
+}
+
+function declaredName(target) {
+  const header = fs
+    .readFileSync(target, "utf8")
+    .match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)?.[1];
+  assert(header, "invalid header " + target);
+  let name;
+  for (const line of header.split(/\r?\n/)) {
+    if (!line.trim() || line.startsWith("#")) continue;
+    const key = line.match(/^(?:name|"name"|'name')\s*:\s*(.*)$/);
+    if (key) {
+      const value = key[1].match(/^(?:([a-z0-9-]+)|"([a-z0-9-]+)"|'([a-z0-9-]+)')(?:\s+#.*)?\s*$/);
+      assert(!name && value, "ambiguous name " + target);
+      name = value[1] ?? value[2] ?? value[3];
+    } else {
+      // Reject flow mappings, explicit keys, aliases and escaped key spellings.
+      assert(/^(?:[a-z][a-z0-9-]*:(?: |$)|  )/.test(line), "unsupported header " + target);
+    }
+  }
+  assert(name, "missing name " + target);
+  return name;
+}
+
 export function check(root, write = false) {
   function path(file) {
     let p = root;
@@ -79,39 +125,16 @@ export function check(root, write = false) {
       if (entry.isDirectory()) scopes.push(parent + "/" + entry.name + "/");
     }
   }
+  const canonical = new Set(names.map((name) => path(".agents/skills/" + name + "/SKILL.md")));
+  const reserved = new Set([...names, legacy]);
   for (const scope of scopes)
     for (const client of [".codex", ".agents", ".claude", ".grok"]) {
       const dir = dirname(path(scope + client + "/skills/probe"));
       if (!inspect(dir, true)) continue;
-      for (const entry of fs.readdirSync(dir)) {
-        if (!inspect(join(dir, entry), true)) continue;
-        const target = path(scope + client + "/skills/" + entry + "/SKILL.md");
-        if (expected.has(target) || (!scope && client === ".agents" && names.includes(entry)))
-          continue;
-        if (!inspect(target, false)) continue;
-        const header = fs
-          .readFileSync(target, "utf8")
-          .match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)?.[1];
-        assert(header, "invalid header " + target);
-        for (const line of header.split(/\r?\n/)) {
-          assert(
-            !line.trim() || /^#|^[a-z][a-z0-9-]*: |^  [^:]+$/.test(line),
-            "unsupported header " + target,
-          );
-        }
-        // Admit simple unrelated registrations, reject ambiguous YAML keys and aliases.
-        const declarations = header
-          .split(/\r?\n/)
-          .filter((line) => /^\s*(?:name|"name"|'name')\s*:/.test(line));
+      for (const target of registrations(dir, root)) {
+        if (expected.has(target) || canonical.has(target)) continue;
         assert(
-          declarations.length === 1 &&
-            /^name: [a-z0-9-]+$/.test(declarations[0]) &&
-            !/[\\{}]|^\s*[?&*]|^<<:/m.test(header),
-          "ambiguous name " + target,
-        );
-        assert(
-          ![...names, legacy].includes(entry) &&
-            ![...names, legacy].includes(declarations[0].slice(6)),
+          !reserved.has(basename(dirname(target))) && !reserved.has(declaredName(target)),
           "duplicate " + target,
         );
       }
