@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 export const packages = Object.freeze(["core", "client", "ui"]);
-export const required = ["Build and check", "Playwright e2e", "Production dependency audit"];
+export const required = Object.freeze([
+  "Build and check",
+  "Playwright e2e",
+  "Production dependency audit",
+  "Build and check documentation",
+]);
 const repo = "Takazudo/zudo-history-stash";
 const claim = "refs/heads/release/latest";
 const sha = (value) => assert(typeof value === "string" && /^[a-f0-9]{40}$/.test(value));

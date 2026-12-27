@@ -11,6 +11,8 @@ binding and variable keys, while Durable Object `migrations` are inheritable. Re
 non-inheritable entry, and verify the selected environment's inherited migration chain rather than
 treating all keys alike.
 
+Even when `develop` is the default branch, production deployment runs only for matching path changes pushed to `main`.
+
 ## Bind every resource
 
 | Kind | Binding or class | Purpose |

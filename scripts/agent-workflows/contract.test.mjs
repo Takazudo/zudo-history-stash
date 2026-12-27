@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { safeguards } from "../release/publication.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -75,6 +77,26 @@ test("clean ordinary guides and entries, no discovery dependency", (t) => {
   assert.throws(() => check(root, true));
   fs.unlinkSync(link);
   check(root, true);
+  for (const scope of ["doc", "packages/core", "workers/viewer"]) {
+    const path = scope + "/.codex/skills/unrelated/SKILL.md";
+    for (const key of [
+      "name: l-release",
+      "name: other\n'name': l-release",
+      'name: other\n"name": l-release',
+      "name: other\n? name\n: l-release",
+    ]) {
+      put(path, "---\n" + key + "\n---");
+      assert.throws(() => check(root, true));
+    }
+    fs.unlinkSync(join(root, path));
+    fs.symlinkSync(dir + "/SKILL.md", join(root, path));
+    assert.throws(() => check(root));
+    fs.unlinkSync(join(root, path));
+    fs.symlinkSync(dir, join(root, scope, ".grok"));
+    assert.throws(() => check(root));
+    fs.unlinkSync(join(root, scope, ".grok"));
+    check(root);
+  }
   put(".codex/skills/other/SKILL.md", "---\n'name': 'l-release'\n---");
   assert.throws(() => check(root));
 });
@@ -218,7 +240,7 @@ test("frozen release approval and ordered idempotent recovery", () => {
     targets: [...packages],
     version: "1.0.0",
     channel: "latest",
-    additional: ["Build and check documentation"],
+    additional: [],
   });
   const approval = freeze({ candidate: c, authorized: true });
   const evidence = freeze({
@@ -245,6 +267,12 @@ test("frozen release approval and ordered idempotent recovery", () => {
       live,
     ),
   );
+  for (const state of [undefined, "failure", "skipped"]) {
+    const checks = { ...evidence.checks };
+    if (state) checks["Build and check documentation"] = state;
+    else delete checks["Build and check documentation"];
+    assert.throws(() => authorize(c, approval, freeze({ ...evidence, checks }), live));
+  }
   const round = authorize(c, approval, evidence, live);
   assert.deepEqual(round.candidate.targets, packages);
   assert.throws(() => {
@@ -311,7 +339,9 @@ test("actual routing, stable jobs, age and packaging boundaries", () => {
   for (const name of ["deploy-stash", "deploy-viewer", "doc-deploy"])
     assert.match(yaml(name), /push:\n    branches:\n      - main\n    paths:/);
   for (const name of required)
-    assert((yaml("ci") + yaml("security")).includes("    name: " + name + "\n"));
+    assert(
+      (yaml("ci") + yaml("security") + yaml("doc-checks")).includes("    name: " + name + "\n"),
+    );
   assert.doesNotMatch(yaml("ci"), /labels|skip ci/i);
   assert(
     yaml("ci").includes(
@@ -340,4 +370,185 @@ test("actual routing, stable jobs, age and packaging boundaries", () => {
     const files = JSON.parse(read("packages/" + name + "/package.json")).files;
     assert(files.length && !files.some((f) => /AGENTS|CLAUDE|skills|agent-workflows/.test(f)));
   }
+});
+
+test("release.yml safeguards require prior skipped steps and signed immutable provenance", async () => {
+  const yaml = read(".github/workflows/release.yml");
+  assert(yaml.includes("node scripts/release/publication.mjs"));
+  for (const target of packages)
+    assert(
+      yaml.includes(
+        "github.event_name == 'workflow_dispatch' || steps.safeguards.outputs." +
+          target +
+          "_already_published == 'false'",
+      ),
+    );
+  const repo = "Takazudo/zudo-history-stash",
+    sha = hash("a"),
+    ref = "refs/tags/v1.0.0",
+    version = "1.0.0";
+  const env = {
+    GITHUB_REPOSITORY: repo,
+    GITHUB_SHA: sha,
+    GITHUB_REF: ref,
+    GITHUB_EVENT_NAME: "push",
+    VERSION: version,
+    GITHUB_RUN_ID: "11",
+    GITHUB_RUN_ATTEMPT: "2",
+  };
+  const steps = ["core", "client", "UI"].map((target) => ({
+    name: "Publish " + target,
+    status: "completed",
+    conclusion: "skipped",
+  }));
+  for (const label of ["core", "client", "UI"])
+    steps.push({
+      name: "Verify " + label + " publication",
+      status: "completed",
+      conclusion: "skipped",
+    });
+  const job = {
+    run_attempt: 1,
+    run_id: 11,
+    head_sha: sha,
+    status: "completed",
+    conclusion: "failure",
+    steps,
+  };
+  const io = { previous: () => ({ total_count: 1, jobs: [job] }), get: async () => null };
+  const empty = packages.map((p) => p + "_already_published=false");
+  assert.deepEqual(await safeguards({ ...env, GITHUB_RUN_ATTEMPT: "1" }, io), empty);
+  assert.deepEqual(await safeguards(env, io), empty);
+  delete job.steps;
+  await assert.rejects(safeguards(env, io));
+  job.steps = steps;
+  steps[0].conclusion = "success";
+  await assert.rejects(safeguards(env, io), /non-submission/);
+  const name = "@takazudo/zudo-history-stash-core",
+    repository = "https://github.com/" + repo,
+    path = ".github/workflows/release.yml";
+  const record = {
+    name,
+    "dist-tags": { latest: version },
+    versions: {
+      [version]: {
+        name,
+        version,
+        dist: {
+          integrity: "sha512-" + Buffer.alloc(64).toString("base64"),
+          attestations: {
+            url: "https://registry.npmjs.org/-/npm/v1/attestations/" + name + "@" + version,
+          },
+        },
+      },
+    },
+  };
+  const predicateType = "https://slsa.dev/provenance/v1";
+  const statement = {
+    predicateType,
+    subject: [
+      {
+        name: "pkg:npm/%40takazudo/zudo-history-stash-core@1.0.0",
+        digest: { sha512: "0".repeat(128) },
+      },
+    ],
+    predicate: {
+      buildDefinition: {
+        externalParameters: { workflow: { ref, repository, path } },
+        internalParameters: { github: { event_name: "push" } },
+        resolvedDependencies: [
+          { uri: "git+" + repository + "@" + ref, digest: { gitCommit: sha } },
+        ],
+      },
+      runDetails: { metadata: { invocationId: repository + "/actions/runs/11/attempts/1" } },
+    },
+  };
+  io.get = async (p) =>
+    p.startsWith("-/")
+      ? {
+          attestations: [
+            {
+              predicateType,
+              bundle: {
+                dsseEnvelope: {
+                  payload: Buffer.from(JSON.stringify(statement)).toString("base64"),
+                },
+              },
+            },
+          ],
+        }
+      : p.endsWith("-core")
+        ? record
+        : null;
+  io.verify = async () => {
+    throw Error("untrusted signer");
+  };
+  await assert.rejects(safeguards(env, io), /untrusted signer/);
+  io.verify = async (_, identity) => assert.equal(identity, repository + "/" + path + "@" + ref);
+  assert.deepEqual(await safeguards(env, io), ["core_already_published=true", ...empty.slice(1)]);
+  steps[1].conclusion = "failure";
+  const ledger = [];
+  await assert.rejects(
+    safeguards(env, io, (row) => ledger.push(row)),
+    /non-submission/,
+  );
+  assert.deepEqual(ledger, [name + "@" + version + " verified on latest for " + sha]);
+  steps[1].conclusion = "skipped";
+  statement.predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit = hash("b");
+  await assert.rejects(safeguards(env, io));
+  await assert.rejects(safeguards({ ...env, GITHUB_RUN_ATTEMPT: "3" }, io));
+});
+
+test("actual workflow shell refuses a retry after submission on registry 404", (t) => {
+  const { root, put } = fixture(t);
+  const yaml = read(".github/workflows/release.yml");
+  const script = yaml
+    .split("id: safeguards")[1]
+    .split("run: |\n")[1]
+    .split("      - name: Publish core")[0]
+    .replace(/^          /gm, "");
+  assert(!script.includes("pnpm publish"));
+  const version = JSON.parse(read("packages/core/package.json")).version;
+  const sha = hash("b");
+  const job = {
+    head_sha: sha,
+    run_attempt: 1,
+    run_id: 42,
+    status: "completed",
+    conclusion: "failure",
+    steps: [{ name: "Publish core", status: "completed", conclusion: "success" }],
+  };
+  put("gh", "#!/bin/sh\necho '" + JSON.stringify({ total_count: 1, jobs: [job] }) + "'\n");
+  fs.chmodSync(join(root, "gh"), 0o755);
+  put(
+    "registry.cjs",
+    'globalThis.fetch=async()=>({status:404,json:async()=>({error:"Not found"})});',
+  );
+  const env = {
+    PATH: root + ":" + process.env.PATH,
+    NODE_OPTIONS: "--require=" + join(root, "registry.cjs"),
+    GITHUB_REPOSITORY: "Takazudo/zudo-history-stash",
+    GITHUB_SHA: sha,
+    GITHUB_RUN_ID: "42",
+    GITHUB_REF: "refs/tags/v" + version,
+    GITHUB_EVENT_NAME: "push",
+    VERSION: version,
+    GITHUB_OUTPUT: join(root, "out"),
+    GITHUB_STEP_SUMMARY: join(root, "summary"),
+  };
+  const run = (attempt) =>
+    spawnSync("bash", ["-c", script], {
+      env: { ...env, GITHUB_RUN_ATTEMPT: attempt },
+      encoding: "utf8",
+    });
+  const retry = run("2");
+  assert.equal(retry.status, 1);
+  assert.match(retry.stderr, /no positive evidence of non-submission/);
+  assert(!fs.existsSync(env.GITHUB_OUTPUT));
+  const first = run("1");
+  assert.equal(first.status, 0, first.stderr);
+  assert.deepEqual(
+    read(env.GITHUB_OUTPUT).trim().split("\n"),
+    packages.map((p) => p + "_already_published=false"),
+  );
 });

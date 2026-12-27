@@ -47,9 +47,11 @@ paths. An assertion in `doc/scripts/integration.test.mjs` keeps `.mdx-formatter-
 `.mdx-formatter.json` `exclude` array in sync.
 
 Use `l-release-recover` to verify provenance and submission state before any same-tag retry.
-Its exact-version safeguards recognize packages that are already published and skip them, so the
-remaining package or packages can finish in core → client → UI order. A rerun uses the immutable
-tagged commit; if a code or workflow fix is required, fix forward on `main` and cut a new patch
+The one permitted retry reads the original Actions jobs. An absent package requires skipped
+publish and verification steps. Existing versions require matching signed npm provenance, digest,
+run, commit and latest tag. Missing evidence blocks the round. The workflow uses npm’s bundled
+Sigstore verifier. If the verifier is unavailable, stop. Preserve the immutable tagged commit.
+For source repairs use a reviewed corrective PR and cut a separately authorized patch
 release instead of trying to repair the old tag.
 
 Running the workflow with `workflow_dispatch` exercises the complete chain as a dry run and never

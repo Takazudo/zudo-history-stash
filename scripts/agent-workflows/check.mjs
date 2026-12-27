@@ -71,32 +71,51 @@ export function check(root, write = false) {
       }
     }
   }
-  for (const client of [".codex", ".agents", ".claude", ".grok"]) {
-    const dir = dirname(path(client + "/skills/probe"));
-    if (!inspect(dir, true)) continue;
-    for (const entry of fs.readdirSync(dir)) {
-      if (!inspect(join(dir, entry), true)) continue;
-      const target = path(client + "/skills/" + entry + "/SKILL.md");
-      if (expected.has(target) || (client === ".agents" && names.includes(entry))) continue;
-      if (!inspect(target, false)) continue;
-      const header = fs.readFileSync(target, "utf8").split(/\r?\n---/)[0];
-      // Admit simple unrelated registrations, reject ambiguous YAML keys and aliases.
-      const declarations = header
-        .split(/\r?\n/)
-        .filter((line) => /^\s*(?:name|"name"|'name')\s*:/.test(line));
-      assert(
-        declarations.length === 1 &&
-          /^name: [a-z0-9-]+$/.test(declarations[0]) &&
-          !/[\\{}]|^\s*[?&*]|^<<:/m.test(header),
-        "ambiguous name " + target,
-      );
-      assert(
-        ![...names, legacy].includes(entry) &&
-          ![...names, legacy].includes(declarations[0].slice(6)),
-        "duplicate " + target,
-      );
+  const scopes = ["", "doc/"];
+  for (const parent of ["packages", "workers"]) {
+    if (!inspect(join(root, parent), true)) continue;
+    for (const entry of fs.readdirSync(join(root, parent), { withFileTypes: true })) {
+      assert(!entry.isSymbolicLink(), "linked package " + entry.name);
+      if (entry.isDirectory()) scopes.push(parent + "/" + entry.name + "/");
     }
   }
+  for (const scope of scopes)
+    for (const client of [".codex", ".agents", ".claude", ".grok"]) {
+      const dir = dirname(path(scope + client + "/skills/probe"));
+      if (!inspect(dir, true)) continue;
+      for (const entry of fs.readdirSync(dir)) {
+        if (!inspect(join(dir, entry), true)) continue;
+        const target = path(scope + client + "/skills/" + entry + "/SKILL.md");
+        if (expected.has(target) || (!scope && client === ".agents" && names.includes(entry)))
+          continue;
+        if (!inspect(target, false)) continue;
+        const header = fs
+          .readFileSync(target, "utf8")
+          .match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)?.[1];
+        assert(header, "invalid header " + target);
+        for (const line of header.split(/\r?\n/)) {
+          assert(
+            !line.trim() || /^#|^[a-z][a-z0-9-]*: |^  [^:]+$/.test(line),
+            "unsupported header " + target,
+          );
+        }
+        // Admit simple unrelated registrations, reject ambiguous YAML keys and aliases.
+        const declarations = header
+          .split(/\r?\n/)
+          .filter((line) => /^\s*(?:name|"name"|'name')\s*:/.test(line));
+        assert(
+          declarations.length === 1 &&
+            /^name: [a-z0-9-]+$/.test(declarations[0]) &&
+            !/[\\{}]|^\s*[?&*]|^<<:/m.test(header),
+          "ambiguous name " + target,
+        );
+        assert(
+          ![...names, legacy].includes(entry) &&
+            ![...names, legacy].includes(declarations[0].slice(6)),
+          "duplicate " + target,
+        );
+      }
+    }
   for (const [dest, content] of expected) {
     if (write) {
       fs.mkdirSync(dirname(dest), { recursive: true });
